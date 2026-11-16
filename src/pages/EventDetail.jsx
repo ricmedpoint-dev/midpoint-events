@@ -21,6 +21,7 @@ import {
   subscribeToComments, deleteComment, getExhibitorsByEvent, getFloorPlan,
   updateEventStats, updateEventGallery, updateEventSpeakers 
 } from '../firebase/firestore';
+import { normalizeColor } from '../utils/color';
 
 const DEFAULT_TIERS = [
   { id: 'main', label: 'Main Sponsor', color: '#1d7dcc' },
@@ -159,7 +160,11 @@ export default function EventDetail() {
   const location = useLocation();
   const { user, isAdmin } = useAuth();
   
-  const [event, setEvent] = useState(location.state?.event || null);
+  const initialEvent = location.state?.event ? {
+    ...location.state.event,
+    eventColor: normalizeColor(location.state.event.eventColor)
+  } : null;
+  const [event, setEvent] = useState(initialEvent);
   const [loading, setLoading] = useState(!location.state?.event);
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showEnquiryModal, setShowEnquiryModal] = useState(false);
@@ -208,7 +213,7 @@ export default function EventDetail() {
     return id;
   });
 
-  const eventColor = event?.eventColor || '#E31E24';
+  const eventColor = normalizeColor(event?.eventColor, '#E31E24');
   
   const startDate = useMemo(() => parseEventDate(event?.date), [event?.date]);
   const endDate = useMemo(() => parseEventEndDate(event?.date), [event?.date]);
@@ -358,12 +363,18 @@ export default function EventDetail() {
     if (isInitial) setLoading(true);
     try {
       const data = await getEventBySlug(slug);
-      if (data) { setEvent(data); setLikesCount(data.likesCount || 0); }
-      else { const fb = fallbackEvents.find(e => e.slug === slug); if (fb) setEvent(fb); }
+      if (data) { 
+        setEvent({ ...data, eventColor: normalizeColor(data.eventColor) }); 
+        setLikesCount(data.likesCount || 0); 
+      }
+      else { 
+        const fb = fallbackEvents.find(e => e.slug === slug); 
+        if (fb) setEvent({ ...fb, eventColor: normalizeColor(fb.eventColor) }); 
+      }
     } catch (err) {
       console.warn('Using fallback data:', err.message);
       const fb = fallbackEvents.find(e => e.slug === slug);
-      if (fb) setEvent(fb);
+      if (fb) setEvent({ ...fb, eventColor: normalizeColor(fb?.eventColor) });
     } finally { setLoading(false); }
   };
 

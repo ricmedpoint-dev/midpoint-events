@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Calendar, MapPin, Clock, ChevronLeft, ChevronRight, GraduationCap, Globe, Users, Presentation, CalendarCheck, Megaphone, Play, Heart, MessageCircle } from 'lucide-react';
 import { getBanners, getAboutText, getEvents } from '../firebase/firestore';
 import PlaceholderImage from '../components/PlaceholderImage';
+import { normalizeColor } from '../utils/color';
 
 function parseEventDate(dateStr) {
   if (!dateStr) return null;
@@ -592,7 +593,7 @@ export default function Home() {
           const identifier = item.slug || item.id;
           if (identifier && !seenIds.has(identifier)) {
             seenIds.add(identifier);
-            uniqueEvents.push(item);
+            uniqueEvents.push({ ...item, eventColor: normalizeColor(item.eventColor) });
           }
         }
 
@@ -720,7 +721,7 @@ export default function Home() {
                   <div className="app-event-header">
                     <span 
                       className="app-event-badge"
-                      style={{ backgroundColor: banner.eventColor || 'var(--color-primary)' }}
+                      style={{ backgroundColor: normalizeColor(banner.eventColor) }}
                     >
                       {banner.language}
                     </span>
@@ -768,8 +769,8 @@ export default function Home() {
                     <div className="social-stat-item">
                       <Heart 
                         size={12} 
-                        fill={banner.likesCount > 0 ? (banner.eventColor || 'var(--color-primary)') : 'transparent'} 
-                        style={{ color: banner.likesCount > 0 ? (banner.eventColor || 'var(--color-primary)') : '#ccc' }}
+                        fill={banner.likesCount > 0 ? normalizeColor(banner.eventColor) : 'transparent'} 
+                        style={{ color: banner.likesCount > 0 ? normalizeColor(banner.eventColor) : '#ccc' }}
                       />
                       <span>{banner.likesCount || 0}</span>
                     </div>

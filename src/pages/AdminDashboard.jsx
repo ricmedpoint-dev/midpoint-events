@@ -3,6 +3,7 @@ import { Shield, ArrowLeft, Plus, Trash2, Link as LinkIcon, Upload, X, Save, Ima
 import { useState, useEffect } from 'react';
 import { getBanners, addBanner, deleteBanner, updateBanner, getEvents, addEvent, updateEvent, deleteEvent } from '../firebase/firestore';
 import { useAuth } from '../context/AuthContext';
+import { normalizeColor } from '../utils/color';
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
@@ -186,6 +187,7 @@ export default function AdminDashboard() {
     const nextOrder = activeTab === 'banners' ? (banners.length + 1) : (eventsList.length + 1);
     const finalFormData = {
       ...formData,
+      eventColor: normalizeColor(formData.eventColor),
       order: editingId ? formData.order : nextOrder,
       slug: generatedSlug,
       mediaUrl: transformGoogleDriveUrl(formData.mediaUrl)
@@ -195,6 +197,11 @@ export default function AdminDashboard() {
       if (activeTab === 'banners') {
         if (editingId) {
           await updateBanner(editingId, finalFormData);
+          // Also sync corresponding event in 'events' if one exists with the same slug or title
+          const matchingEvent = eventsList.find(e => (e.slug && e.slug === finalFormData.slug) || (e.title && e.title.toLowerCase() === finalFormData.title.toLowerCase()));
+          if (matchingEvent) {
+            await updateEvent(matchingEvent.id, finalFormData);
+          }
         } else {
           // Adding a banner automatically adds it as an event too!
           await addBanner(finalFormData);
@@ -203,6 +210,11 @@ export default function AdminDashboard() {
       } else {
         if (editingId) {
           await updateEvent(editingId, finalFormData);
+          // Also sync corresponding banner in 'banners' if one exists with the same slug or title
+          const matchingBanner = banners.find(b => (b.slug && b.slug === finalFormData.slug) || (b.title && b.title.toLowerCase() === finalFormData.title.toLowerCase()));
+          if (matchingBanner) {
+            await updateBanner(matchingBanner.id, finalFormData);
+          }
         } else {
           await addEvent(finalFormData);
         }
@@ -244,7 +256,7 @@ export default function AdminDashboard() {
       eventCode: item.eventCode || '',
       location: item.location || '',
       description: item.description || '',
-      eventColor: item.eventColor || '#E31E24',
+      eventColor: normalizeColor(item.eventColor),
       order: item.order !== undefined ? item.order : 1,
       language: item.language || 'English / Arabic',
       mediaUrl: item.mediaUrl || '',
@@ -452,13 +464,14 @@ export default function AdminDashboard() {
                   <div className="color-picker-container">
                     <input
                       type="color"
-                      value={formData.eventColor}
+                      value={normalizeColor(formData.eventColor)}
                       onChange={e => setFormData({ ...formData, eventColor: e.target.value })}
                     />
                     <input
                       type="text"
                       value={formData.eventColor}
                       onChange={e => setFormData({ ...formData, eventColor: e.target.value })}
+                      onBlur={e => setFormData({ ...formData, eventColor: normalizeColor(e.target.value) })}
                       placeholder="#E31E24"
                     />
                   </div>

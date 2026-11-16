@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Calendar, MapPin, Globe, Search, CalendarClock } from 'lucide-react';
 import { getEvents, getBanners } from '../firebase/firestore';
 import PlaceholderImage from '../components/PlaceholderImage';
+import { normalizeColor } from '../utils/color';
 
 function parseEventDate(dateStr) {
   if (!dateStr) return null;
@@ -108,18 +109,29 @@ export default function Events() {
         
         // Merge and deduplicate by slug or ID
         const merged = [...fbEvents, ...fbBanners];
-        const uniqueEvents = [];
-        const seenIds = new Set();
+        const eventsMap = new Map();
         
         for (const item of merged) {
           const identifier = item.slug || item.id;
-          if (identifier && !seenIds.has(identifier)) {
-            seenIds.add(identifier);
-            uniqueEvents.push(item);
+          if (identifier) {
+            const normalizedItem = {
+              ...item,
+              eventColor: normalizeColor(item.eventColor)
+            };
+            if (!eventsMap.has(identifier)) {
+              eventsMap.set(identifier, normalizedItem);
+            } else {
+              const existing = eventsMap.get(identifier);
+              eventsMap.set(identifier, {
+                ...normalizedItem,
+                ...existing,
+                eventColor: normalizeColor(existing.eventColor || normalizedItem.eventColor)
+              });
+            }
           }
         }
         
-        setEvents(uniqueEvents);
+        setEvents(Array.from(eventsMap.values()));
       } catch (err) {
         console.error('Failed to load events:', err);
       } finally {
@@ -256,13 +268,13 @@ export default function Events() {
             const totalCount = yearData.upcoming.length + yearData.ended.length;
 
             const renderCard = (event) => {
-              const themeColor = event.eventColor || 'var(--color-primary)';
+              const themeColor = normalizeColor(event.eventColor, 'var(--color-primary)');
               return (
                 <div
                   key={event.id}
                   className={`event-directory-card ${event.finished ? 'is-finished' : 'is-upcoming'}`}
                   style={{ '--event-theme': themeColor }}
-                  onClick={() => navigate(`/event/${event.slug}`, { state: { event } })}
+                  onClick={() => navigate(`/event/${event.slug}`, { state: { event: { ...event, eventColor: themeColor } } })}
                 >
                   <div className="card-media-wrapper">
                     {event.mediaUrl || event.image ? (
