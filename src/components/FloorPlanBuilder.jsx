@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, memo } from 'react';
 import { X, Plus, RotateCw, Save, Trash2, ZoomIn, ZoomOut, Grid3X3, ChevronDown, ChevronUp, Move, DoorOpen, Copy, Edit2, Search } from 'lucide-react';
 import { saveFloorPlan, getFloorPlan } from '../firebase/firestore';
+import { normalizeColor, findMatchingTier } from '../utils/color';
 import '../styles/FloorPlan.css';
 
 const GATE_PADDING = 60; // px of white space outside the grid for entrance/exit markers
@@ -29,11 +30,13 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
     }
 
     if (exhibitor) {
-      // Occupied: use tier color only if useTierColor is ON and a matching tier exists
+      // Occupied: use tier color when useTierColor is ON, otherwise respect custom booth color
       let resolvedColor = OCCUPIED_DEFAULT_COLOR;
-      if (booth.useTierColor !== false && exhibitor.sponsorType) {
-        const tier = sponsorTiers.find(t => t.label === exhibitor.sponsorType);
+      if (booth.useTierColor !== false) {
+        const tier = findMatchingTier(sponsorTiers, exhibitor.sponsorType || booth.boothSponsorTier);
         if (tier) resolvedColor = tier.color;
+      } else {
+        resolvedColor = normalizeColor(booth.color, OCCUPIED_DEFAULT_COLOR);
       }
       return {
         ...booth,
@@ -47,20 +50,35 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
 
     // 3. If it HAD an exhibitorId but no exhibitor was found, it was deleted
     if (booth.exhibitorId) {
+      let resolvedColor = AVAILABLE_DEFAULT_COLOR;
+      if (booth.useTierColor !== false) {
+        const tier = findMatchingTier(sponsorTiers, booth.boothSponsorTier);
+        if (tier) resolvedColor = tier.color;
+      } else {
+        resolvedColor = normalizeColor(booth.color, AVAILABLE_DEFAULT_COLOR);
+      }
       return {
         ...booth,
         name: 'Available',
         logo: null,
         sponsorType: null,
-        color: AVAILABLE_DEFAULT_COLOR
+        color: resolvedColor
       };
     }
 
     // 4. No exhibitor link — available or manually named booth
     const isAvailable = !booth.name || booth.name === 'Available' || booth.name === 'TBD';
+    const fallbackColor = isAvailable ? AVAILABLE_DEFAULT_COLOR : OCCUPIED_DEFAULT_COLOR;
+    let resolvedColor = fallbackColor;
+    if (booth.useTierColor !== false) {
+      const tier = findMatchingTier(sponsorTiers, booth.boothSponsorTier || booth.sponsorType);
+      if (tier) resolvedColor = tier.color;
+    } else {
+      resolvedColor = normalizeColor(booth.color, fallbackColor);
+    }
     return {
       ...booth,
-      color: isAvailable ? AVAILABLE_DEFAULT_COLOR : OCCUPIED_DEFAULT_COLOR
+      color: resolvedColor
     };
   }, [exhibitors, sponsorTiers]);
   // Grid dimensions
@@ -94,7 +112,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
     name: '',
     widthM: 3,
     heightM: 3,
-    color: DEFAULT_COLORS[0],
+    color: AVAILABLE_DEFAULT_COLOR,
     useTierColor: true,
     logo: null,
     exhibitorId: null,
@@ -218,8 +236,12 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
         gates,
         isVisible
       };
-      await saveFloorPlan(eventId, dataToSave);
-      setInitialData(dataToSave); // Update initial state after save
+      const mergedBooths = await saveFloorPlan(eventId, dataToSave, {
+        baselineBooths: initialData?.booths,
+      });
+      const syncedData = { ...dataToSave, booths: mergedBooths || booths };
+      if (mergedBooths) setBooths(mergedBooths);
+      setInitialData(syncedData); // Update initial state after save
       if (onSaved) onSaved();
       alert('Floor plan saved!');
     } catch (err) {
@@ -358,8 +380,6 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
       booth.x = findOpenPosition(booth, booths);
 
       setBooths(prev => [...prev, booth]);
-      const nextColor = DEFAULT_COLORS[(colorIndex + 1) % DEFAULT_COLORS.length];
-      setColorIndex(prev => prev + 1);
     }
 
     setNewBooth({
@@ -367,7 +387,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
       name: '',
       widthM: 3,
       heightM: 3,
-      color: DEFAULT_COLORS[0],
+      color: AVAILABLE_DEFAULT_COLOR,
       useTierColor: true,
       logo: null,
       exhibitorId: null,
@@ -384,7 +404,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
       name: booth.name === 'Available' ? '' : booth.name,
       widthM: booth.widthM,
       heightM: booth.heightM,
-      color: booth.color,
+      color: normalizeColor(resolveBoothData(booth).color, AVAILABLE_DEFAULT_COLOR),
       useTierColor: booth.useTierColor !== undefined ? booth.useTierColor : true,
       logo: booth.logo || null,
       exhibitorId: booth.exhibitorId || null,
@@ -401,14 +421,18 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
   const handleDuplicateBooth = (booth) => {
     const newId = generateId();
     const nextNumber = getNextBoothNumber(booth.boothNumber, booths);
+    const useTier = booth.useTierColor !== undefined ? booth.useTierColor : true;
+    const duplicatedColor = useTier
+      ? (findMatchingTier(sponsorTiers, booth.boothSponsorTier)?.color || AVAILABLE_DEFAULT_COLOR)
+      : normalizeColor(booth.color, AVAILABLE_DEFAULT_COLOR);
     const duplicated = {
       id: newId,
       boothNumber: nextNumber,
       name: 'Available',
       widthM: booth.widthM,
       heightM: booth.heightM,
-      color: booth.color,
-      useTierColor: booth.useTierColor !== undefined ? booth.useTierColor : true,
+      color: duplicatedColor,
+      useTierColor: useTier,
       logo: null,
       exhibitorId: null,
       boothSponsorTier: booth.boothSponsorTier || '',
@@ -454,10 +478,11 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
       name: '',
       widthM: 3,
       heightM: 3,
-      color: DEFAULT_COLORS[0],
+      color: AVAILABLE_DEFAULT_COLOR,
       useTierColor: true,
       logo: null,
-      exhibitorId: null
+      exhibitorId: null,
+      boothSponsorTier: ''
     });
     setIsManualExhibitor(false);
   };
@@ -475,11 +500,9 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
     if (exhibitor) {
       let color = prevBoothColor.current || newBooth.color;
 
-      // If useTierColor is enabled, find the tier color or use occupied default
+      // If useTierColor is enabled, find the exhibitor or booth tier color, else occupied default
       if (newBooth.useTierColor) {
-        const tier = exhibitor.sponsorType
-          ? sponsorTiers.find(t => t.label === exhibitor.sponsorType)
-          : null;
+        const tier = findMatchingTier(sponsorTiers, exhibitor.sponsorType || newBooth.boothSponsorTier);
         color = tier ? tier.color : OCCUPIED_DEFAULT_COLOR;
       }
 
@@ -491,7 +514,14 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
         exhibitorId: exhibitor.id
       }));
     } else {
-      setNewBooth(prev => ({ ...prev, name: exhibitorName, logo: null, exhibitorId: null }));
+      setNewBooth(prev => {
+        let color = prev.color;
+        if (prev.useTierColor) {
+          const tier = findMatchingTier(sponsorTiers, prev.boothSponsorTier);
+          color = tier ? tier.color : AVAILABLE_DEFAULT_COLOR;
+        }
+        return { ...prev, name: exhibitorName, color, logo: null, exhibitorId: null };
+      });
     }
   };
 
@@ -501,14 +531,14 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
     setNewBooth(prev => {
       let newColor = prev.color;
       if (checked) {
-        // Find current exhibitor tier color or use occupied default
+        prevBoothColor.current = prev.color; // Save manual color
+        // Resolve tier from exhibitor's sponsorType first, then booth's assigned tier
         const exhibitor = exhibitors.find(ex => ex.name === prev.name);
-        if (exhibitor) {
-          prevBoothColor.current = prev.color; // Save manual color
-          const tier = exhibitor.sponsorType
-            ? sponsorTiers.find(t => t.label === exhibitor.sponsorType)
-            : null;
-          newColor = tier ? tier.color : OCCUPIED_DEFAULT_COLOR;
+        const tier = findMatchingTier(sponsorTiers, exhibitor?.sponsorType || prev.boothSponsorTier);
+        if (tier) {
+          newColor = tier.color;
+        } else {
+          newColor = exhibitor ? OCCUPIED_DEFAULT_COLOR : AVAILABLE_DEFAULT_COLOR;
         }
       } else if (prevBoothColor.current) {
         newColor = prevBoothColor.current;
@@ -1013,25 +1043,35 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
                       value={newBooth.boothSponsorTier}
                       onChange={e => {
                         const tierLabel = e.target.value;
-                        let color = newBooth.color;
-                        let w = newBooth.widthM;
-                        let h = newBooth.heightM;
-                        if (tierLabel) {
-                          const tier = sponsorTiers.find(t => t.label === tierLabel);
-                          if (tier) {
-                            color = tier.color;
-                            if (tier.width) w = tier.width;
-                            if (tier.height) h = tier.height;
+                        setNewBooth(prev => {
+                          let color = prev.color;
+                          let w = prev.widthM;
+                          let h = prev.heightM;
+                          let useTierColor = prev.useTierColor;
+
+                          if (tierLabel) {
+                            const tier = findMatchingTier(sponsorTiers, tierLabel);
+                            if (tier) {
+                              color = tier.color;
+                              if (tier.width) w = tier.width;
+                              if (tier.height) h = tier.height;
+                            }
+                            useTierColor = true;
+                          } else if (prev.useTierColor) {
+                            const exhibitor = exhibitors.find(ex => ex.name === prev.name);
+                            const exTier = findMatchingTier(sponsorTiers, exhibitor?.sponsorType);
+                            color = exTier ? exTier.color : (exhibitor ? OCCUPIED_DEFAULT_COLOR : AVAILABLE_DEFAULT_COLOR);
                           }
-                        }
-                        setNewBooth(prev => ({ 
-                          ...prev, 
-                          boothSponsorTier: tierLabel, 
-                          color: color, 
-                          widthM: w,
-                          heightM: h,
-                          useTierColor: !tierLabel 
-                        }));
+
+                          return {
+                            ...prev,
+                            boothSponsorTier: tierLabel,
+                            color,
+                            widthM: w,
+                            heightM: h,
+                            useTierColor
+                          };
+                        });
                       }}
                     >
                       <option value="">No Specific Tier</option>
@@ -1455,21 +1495,25 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
                 <button className="fp-close-btn" onClick={() => setDetailBooth(null)}>
                   <X size={16} />
                 </button>
-                {resolved.sponsorType && (
-                  <div
-                    className="fp-booth-detail-tier"
-                    style={{
-                      color: sponsorTiers.find(t => t.label === resolved.sponsorType)?.color || resolved.color,
-                      fontWeight: 800,
-                      fontSize: '0.85rem',
-                      marginBottom: '8px',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.5px'
-                    }}
-                  >
-                    {resolved.sponsorType.replace(/\/s$/, '')}
-                  </div>
-                )}
+                {(resolved.sponsorType || resolved.boothSponsorTier) && (() => {
+                  const displayTierLabel = resolved.sponsorType || resolved.boothSponsorTier;
+                  const matchedTier = findMatchingTier(sponsorTiers, displayTierLabel);
+                  return (
+                    <div
+                      className="fp-booth-detail-tier"
+                      style={{
+                        color: matchedTier?.color || resolved.color,
+                        fontWeight: 800,
+                        fontSize: '0.85rem',
+                        marginBottom: '8px',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.5px'
+                      }}
+                    >
+                      {displayTierLabel.replace(/\/s$/, '')}
+                    </div>
+                  );
+                })()}
 
                 {resolved.logo && (
                   <div className="fp-booth-detail-logo">
@@ -1526,7 +1570,8 @@ function getContrastColor(hex) {
 const Booth = memo(({ booth, isSelected, isDragging, hasCollision, onPointerDown, onDoubleClick, onRotate }) => {
   const bW = booth.widthM * CELL_SIZE;
   const bH = booth.heightM * CELL_SIZE;
-  const textColor = getContrastColor(booth.color);
+  const safeColor = normalizeColor(booth.color, AVAILABLE_DEFAULT_COLOR);
+  const textColor = getContrastColor(safeColor);
 
   return (
     <div
@@ -1536,7 +1581,7 @@ const Booth = memo(({ booth, isSelected, isDragging, hasCollision, onPointerDown
         top: `${booth.y * CELL_SIZE}px`,
         width: `${bW}px`,
         height: `${bH}px`,
-        background: booth.color,
+        background: safeColor,
         color: textColor,
       }}
       onPointerDown={(e) => onPointerDown(e, booth)}

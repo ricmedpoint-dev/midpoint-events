@@ -1176,7 +1176,7 @@ export default function EventDetail() {
         isOpen={showFloorPlanViewer}
         onClose={() => setShowFloorPlanViewer(false)}
         eventId={event?.id}
-        sponsorTiers={event?.sponsorTiers}
+        sponsorTiers={event?.sponsorTiers || DEFAULT_TIERS}
         event={event}
         exhibitors={exhibitors}
         isAdmin={isAdmin}

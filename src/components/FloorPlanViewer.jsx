@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, memo } from 'react';
-import { X, ZoomIn, ZoomOut, Move, Grid3X3, Download, ChevronDown, Palette } from 'lucide-react';
+import { X, ZoomIn, ZoomOut, Move, Grid3X3, Download, ChevronDown, Palette, Eye } from 'lucide-react';
 import { getFloorPlan } from '../firebase/firestore';
+import { normalizeColor, findMatchingTier } from '../utils/color';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import '../styles/FloorPlan.css';
@@ -30,6 +31,7 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
   const [isExporting, setIsExporting] = useState(false);
   const [focusedBoothId, setFocusedBoothId] = useState(null);
   const [colorMode, setColorMode] = useState('mono'); // 'mono' | 'tier' | 'booth'
+  const [availabilityFilter, setAvailabilityFilter] = useState('all'); // 'all' | 'available' | 'occupied'
 
   // Zoom/Pan
   const [zoom, setZoom] = useState(1);
@@ -62,53 +64,67 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
     return booth;
   }, [exhibitors]);
 
-  // Apply color based on selected color mode
+  // Apply color based on selected color mode (always follows selected mode regardless of availability)
   const applyColorMode = useCallback((booth) => {
     const isAvailable = !booth.name || booth.name === 'Available' || booth.name === 'TBD';
 
-    if (colorMode === 'tier') {
-      // Tier Colors: use the exhibitor's sponsor tier color
-      if (isAvailable) return { ...booth, color: AVAILABLE_DEFAULT_COLOR };
-      if (booth.sponsorType) {
-        const tier = sponsorTiers.find(t => t.label === booth.sponsorType);
-        if (tier) return { ...booth, color: tier.color };
-      }
-      return { ...booth, color: OCCUPIED_DEFAULT_COLOR };
+    if (colorMode === 'mono') {
+      // Mono Color: all booths white regardless of availability
+      return { ...booth, isAvailable, color: AVAILABLE_DEFAULT_COLOR };
     }
 
-    if (colorMode === 'booth') {
-      // Booth Colors: use the tier color of the booth itself, or fallback to size-based detection, then manual color
-      if (isAvailable) return { ...booth, color: AVAILABLE_DEFAULT_COLOR };
-      
-      // 1. Check explicit booth tier
-      if (booth.boothSponsorTier) {
-        const tier = sponsorTiers.find(t => t.label === booth.boothSponsorTier);
-        if (tier) return { ...booth, color: tier.color };
-      }
+    if (colorMode === 'tier') {
+      // Tier Colors: use applied tier color regardless of availability
+      const tier = findMatchingTier(sponsorTiers, booth.sponsorType || booth.boothSponsorTier);
+      if (tier) return { ...booth, isAvailable, color: tier.color };
 
-      // 2. Fallback: Check if booth dimensions match any tier's defined size
+      // Fallback: match tier by booth dimensions if configured on sponsorTiers
       const matchingSizeTier = sponsorTiers.find(t => {
         const tW = Number(t.width);
         const tH = Number(t.height);
         const bW = Number(booth.widthM);
         const bH = Number(booth.heightM);
         return (tW && tH) && (
-          (tW === bW && tH === bH) || 
+          (tW === bW && tH === bH) ||
           (tW === bH && tH === bW)
         );
       });
-      if (matchingSizeTier) return { ...booth, color: matchingSizeTier.color };
+      if (matchingSizeTier) {
+        return { ...booth, isAvailable, color: normalizeColor(matchingSizeTier.color, AVAILABLE_DEFAULT_COLOR) };
+      }
 
-      return { ...booth, color: booth.color || OCCUPIED_DEFAULT_COLOR };
+      return { ...booth, isAvailable, color: AVAILABLE_DEFAULT_COLOR };
     }
 
-    // Mono (default): white for available, tier if enabled, gray otherwise
-    if (isAvailable) return { ...booth, color: AVAILABLE_DEFAULT_COLOR };
-    if (booth.useTierColor !== false && booth.sponsorType) {
-      const tier = sponsorTiers.find(t => t.label === booth.sponsorType);
-      if (tier) return { ...booth, color: tier.color };
+    // Booth Colors ('booth'): show each booth's configured color regardless of availability
+    if (booth.useTierColor === false && booth.color) {
+      return { ...booth, isAvailable, color: normalizeColor(booth.color, AVAILABLE_DEFAULT_COLOR) };
     }
-    return { ...booth, color: OCCUPIED_DEFAULT_COLOR };
+
+    const boothTier = findMatchingTier(sponsorTiers, booth.boothSponsorTier || booth.sponsorType);
+    if (boothTier) {
+      return { ...booth, isAvailable, color: boothTier.color };
+    }
+
+    const matchingSizeTier = sponsorTiers.find(t => {
+      const tW = Number(t.width);
+      const tH = Number(t.height);
+      const bW = Number(booth.widthM);
+      const bH = Number(booth.heightM);
+      return (tW && tH) && (
+        (tW === bW && tH === bH) ||
+        (tW === bH && tH === bW)
+      );
+    });
+    if (matchingSizeTier) {
+      return { ...booth, isAvailable, color: normalizeColor(matchingSizeTier.color, AVAILABLE_DEFAULT_COLOR) };
+    }
+
+    return {
+      ...booth,
+      isAvailable,
+      color: AVAILABLE_DEFAULT_COLOR
+    };
   }, [colorMode, sponsorTiers]);
 
   // Load floor plan
@@ -518,25 +534,42 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
             )}
           </div>
           <div className="fp-topbar-actions">
-            <div className="fp-color-mode-select">
-              <Palette size={15} style={{ color: '#868e96', flexShrink: 0 }} />
-              <select
-                value={colorMode}
-                onChange={e => setColorMode(e.target.value)}
-                className="fp-color-mode-dropdown"
-              >
-                <option value="mono">Mono Color</option>
-                <option value="tier">Tier Colors</option>
-                <option value="booth">Booth Colors</option>
-              </select>
+            <div className="fp-viewer-filters">
+              <div className="fp-color-mode-select">
+                <Palette size={15} style={{ color: '#868e96', flexShrink: 0 }} />
+                <select
+                  value={colorMode}
+                  onChange={e => setColorMode(e.target.value)}
+                  className="fp-color-mode-dropdown"
+                  aria-label="Booth color mode"
+                >
+                  <option value="mono">Mono Color</option>
+                  <option value="tier">Tier Colors</option>
+                  <option value="booth">Booth Colors</option>
+                </select>
+              </div>
+              <div className="fp-color-mode-select">
+                <Eye size={15} style={{ color: '#868e96', flexShrink: 0 }} />
+                <select
+                  value={availabilityFilter}
+                  onChange={e => setAvailabilityFilter(e.target.value)}
+                  className="fp-color-mode-dropdown"
+                  aria-label="Filter booths by availability"
+                >
+                  <option value="all">Show All</option>
+                  <option value="available">Show Available</option>
+                  <option value="occupied">Show Occupied</option>
+                </select>
+              </div>
             </div>
             <button
               className="fp-btn fp-btn-secondary"
               onClick={handleExportPDF}
               disabled={isExporting}
+              title={isExporting ? 'Exporting...' : 'Export PDF'}
             >
-              <Download size={16} style={{ marginRight: '6px' }} />
-              {isExporting ? 'Exporting...' : 'Export PDF'}
+              <Download size={16} />
+              <span className="fp-btn-label">{isExporting ? 'Exporting...' : 'Export PDF'}</span>
             </button>
             <button className="fp-close-btn" onClick={onClose}>
               <X size={18} />
@@ -799,14 +832,20 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
                     </div>
 
                     {/* Booths */}
-                    {booths.map(booth => (
-                      <Booth
-                        key={booth.id}
-                        booth={booth}
-                        onDetail={setDetailBooth}
-                        isFocused={focusedBoothId === booth.id}
-                      />
-                    ))}
+                    {booths.map(booth => {
+                      const isDimmed =
+                        (availabilityFilter === 'available' && !booth.isAvailable) ||
+                        (availabilityFilter === 'occupied' && booth.isAvailable);
+                      return (
+                        <Booth
+                          key={booth.id}
+                          booth={booth}
+                          onDetail={setDetailBooth}
+                          isFocused={focusedBoothId === booth.id}
+                          isDimmed={isDimmed}
+                        />
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -824,26 +863,32 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
                   <p>Click on any exhibitor to locate them on the floor plan</p>
                 </div>
                 <div className="fp-directory-grid">
-                  {booths
+                  {[...booths]
                     .sort((a, b) => a.boothNumber.localeCompare(b.boothNumber, undefined, { numeric: true }))
-                    .map(b => (
-                      <div
-                        key={b.id}
-                        className="fp-directory-card"
-                        onClick={() => handleFocusBooth(b)}
-                      >
-                        <div className="fp-directory-card-logo">
-                          {b.logo ? (
-                            <img src={b.logo} alt="" />
-                          ) : null}
+                    .map(b => {
+                      const isDimmed =
+                        (availabilityFilter === 'available' && !b.isAvailable) ||
+                        (availabilityFilter === 'occupied' && b.isAvailable);
+                      return (
+                        <div
+                          key={b.id}
+                          className="fp-directory-card"
+                          style={isDimmed ? { opacity: 0.5 } : undefined}
+                          onClick={() => handleFocusBooth(b)}
+                        >
+                          <div className="fp-directory-card-logo">
+                            {b.logo ? (
+                              <img src={b.logo} alt="" />
+                            ) : null}
+                          </div>
+                          <div className="fp-directory-card-info">
+                            <span className="fp-directory-card-number">{b.boothNumber}</span>
+                            <span className="fp-directory-card-divider">|</span>
+                            <span className="fp-directory-card-name">{b.name}</span>
+                          </div>
                         </div>
-                        <div className="fp-directory-card-info">
-                          <span className="fp-directory-card-number">{b.boothNumber}</span>
-                          <span className="fp-directory-card-divider">|</span>
-                          <span className="fp-directory-card-name">{b.name}</span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                 </div>
               </div>
             </div>
@@ -873,21 +918,25 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
                 <button className="fp-close-btn" onClick={() => setDetailBooth(null)}>
                   <X size={16} />
                 </button>
-                {resolved.sponsorType && (
-                  <div
-                    className="fp-booth-detail-tier"
-                    style={{
-                      color: sponsorTiers.find(t => t.label === resolved.sponsorType)?.color || resolved.color,
-                      fontWeight: 800,
-                      fontSize: '0.85rem',
-                      marginBottom: '8px',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.5px'
-                    }}
-                  >
-                    {resolved.sponsorType.replace(/\/s$/, '')}
-                  </div>
-                )}
+                {(resolved.sponsorType || resolved.boothSponsorTier) && (() => {
+                  const displayTierLabel = resolved.sponsorType || resolved.boothSponsorTier;
+                  const matchedTier = findMatchingTier(sponsorTiers, displayTierLabel);
+                  return (
+                    <div
+                      className="fp-booth-detail-tier"
+                      style={{
+                        color: matchedTier?.color || resolved.color,
+                        fontWeight: 800,
+                        fontSize: '0.85rem',
+                        marginBottom: '8px',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.5px'
+                      }}
+                    >
+                      {displayTierLabel.replace(/\/s$/, '')}
+                    </div>
+                  );
+                })()}
 
                 {resolved.logo && (
                   <div className="fp-booth-detail-logo">
@@ -935,10 +984,11 @@ function getContrastColor(hex) {
   return brightness > 155 ? '#1a1a2e' : '#ffffff';
 }
 
-const Booth = memo(({ booth, onDetail, isFocused }) => {
+const Booth = memo(({ booth, onDetail, isFocused, isDimmed }) => {
   const bW = booth.widthM * CELL_SIZE;
   const bH = booth.heightM * CELL_SIZE;
-  const textColor = getContrastColor(booth.color);
+  const safeColor = normalizeColor(booth.color, AVAILABLE_DEFAULT_COLOR);
+  const textColor = getContrastColor(safeColor);
 
   return (
     <div
@@ -948,8 +998,9 @@ const Booth = memo(({ booth, onDetail, isFocused }) => {
         top: `${booth.y * CELL_SIZE}px`,
         width: `${bW}px`,
         height: `${bH}px`,
-        background: booth.color,
+        background: safeColor,
         color: textColor,
+        opacity: isDimmed && !isFocused ? 0.5 : 1,
         boxShadow: isFocused ? '0 0 0 3px #ffffff, 0 0 0 6px var(--color-primary), 0 0 20px rgba(0,0,0,0.3)' : undefined,
         zIndex: isFocused ? 50 : 1,
         transition: 'all 0.3s ease'

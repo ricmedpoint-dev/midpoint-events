@@ -788,7 +788,13 @@
   opacity: 0.3;
 }
 
-/* ── Color Mode Selector (Viewer) ── */
+/* ── Color Mode & Availability Selectors (Viewer) ── */
+.fp-viewer-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .fp-color-mode-select {
   display: inline-flex;
   align-items: center;
@@ -797,7 +803,7 @@
   background: #f1f3f5;
   border: 1px solid #dee2e6;
   border-radius: 8px;
-  margin-right: 8px;
+  min-height: 36px;
 }
 
 .fp-color-mode-dropdown {
@@ -1106,6 +1112,17 @@
   .fp-sidebar {
     width: 260px;
   }
+
+  .fp-container.viewer-mode .fp-topbar {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .fp-container.viewer-mode .fp-topbar-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
 }
 
 /* Mobile */
@@ -1145,9 +1162,46 @@
     gap: 4px;
   }
 
+  .fp-container.viewer-mode .fp-topbar {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .fp-container.viewer-mode .fp-topbar-left {
+    width: 100%;
+  }
+
+  .fp-container.viewer-mode .fp-topbar-actions {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .fp-viewer-filters {
+    flex: 1;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .fp-color-mode-select {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  .fp-color-mode-dropdown {
+    width: 100%;
+    min-width: 0;
+    font-size: 0.78rem;
+    text-overflow: ellipsis;
+  }
+
   .fp-btn {
     padding: 8px 10px;
     font-size: 0.8rem;
+    min-height: 36px;
   }
 
   .fp-booth-detail {

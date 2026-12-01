@@ -410,17 +410,129 @@ export async function deleteComment(commentId, bannerId) {
 
 // ── Floor Plans ──
 
+function isBoothVacantForSync(booth) {
+  if (!booth) return true;
+  if (booth.exhibitorId) return false;
+  const trimmed = (booth.name || '').trim();
+  return !trimmed || trimmed === 'Available' || trimmed === 'TBD';
+}
+
 /**
- * Saves or updates a floor plan for an event.
- * Stored in floorplans/{eventId}
+ * Saves or updates a floor plan for an event (stored in floorplans/{eventId}).
+ * - Conflict-safe: if a booth was vacant when the admin opened FloorPlanBuilder
+ *   (`options.baselineBooths`) and remained untouched, any live client booking made
+ *   on app.midpoint.ae in the meantime is preserved automatically.
+ * - Admin authority: if the admin explicitly cleared a booked booth to Available,
+ *   changed its exhibitor, or deleted the booth box, its corresponding
+ *   `floorplans/{eventId}/boothLocks/{boothId}` doc is automatically cleaned up
+ *   so admin edits always take full effect across both apps.
+ * - Rename sync: if the admin renamed a booked booth's boothNumber, its booked lock
+ *   document's boothNumber is updated in sync.
  */
-export async function saveFloorPlan(eventId, floorPlanData) {
+export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
   if (!eventId) throw new Error("Missing eventId");
   const docRef = doc(db, 'floorplans', eventId);
-  await setDoc(docRef, {
-    ...floorPlanData,
-    updatedAt: new Date().toISOString(),
-  }, { merge: true });
+  const nowIso = new Date().toISOString();
+
+  let mergedBooths = Array.isArray(floorPlanData.booths) ? floorPlanData.booths : [];
+  const baselineById = new Map(
+    (Array.isArray(options.baselineBooths) ? options.baselineBooths : []).map((b) => [b.id, b])
+  );
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      const latestBooths = Array.isArray(existingSnap.data().booths) ? existingSnap.data().booths : [];
+      const latestById = new Map(latestBooths.map((b) => [b.id, b]));
+
+      mergedBooths = mergedBooths.map((adminBooth) => {
+        const baseline = baselineById.get(adminBooth.id);
+        const latest = latestById.get(adminBooth.id);
+        // Preserve a brand-new live booking made while the admin tab was open on an untouched vacant booth
+        if (
+          baseline &&
+          isBoothVacantForSync(baseline) &&
+          isBoothVacantForSync(adminBooth) &&
+          latest &&
+          !isBoothVacantForSync(latest)
+        ) {
+          return {
+            ...adminBooth,
+            name: latest.name,
+            exhibitorId: latest.exhibitorId ?? null,
+            sponsorType: latest.sponsorType ?? '',
+            logo: latest.logo ?? null,
+          };
+        }
+        return adminBooth;
+      });
+    }
+  } catch (err) {
+    console.warn('Conflict-safe floorplan merge skipped:', err);
+  }
+
+  await setDoc(
+    docRef,
+    {
+      ...floorPlanData,
+      booths: mergedBooths,
+      updatedAt: nowIso,
+    },
+    { merge: true }
+  );
+
+  // Sync boothLocks subcollection with admin's saved floor plan
+  try {
+    const locksSnap = await getDocs(collection(db, 'floorplans', eventId, 'boothLocks'));
+    const savedById = new Map(mergedBooths.map((b) => [b.id, b]));
+    const lockTasks = [];
+
+    for (const lockDoc of locksSnap.docs) {
+      const lockData = lockDoc.data();
+      const savedBooth = savedById.get(lockDoc.id);
+
+      // Admin deleted booth box -> remove any lock (including soft_held)
+      if (!savedBooth) {
+        lockTasks.push(deleteDoc(lockDoc.ref));
+        continue;
+      }
+
+      // Admin cleared booth back to Available -> remove stale booked/reserved lock (keep live checkout soft_held)
+      if (isBoothVacantForSync(savedBooth)) {
+        if (lockData.status === 'booked' || lockData.status === 'reserved') {
+          lockTasks.push(deleteDoc(lockDoc.ref));
+        }
+        continue;
+      }
+
+      // Admin reassigned the booth box to a different exhibitor -> clear old client's lock
+      const prevLockName = (lockData.exhibitorName || '').trim().toLowerCase();
+      const nextBoothName = (savedBooth.name || '').trim().toLowerCase();
+      if (prevLockName && nextBoothName && prevLockName !== nextBoothName) {
+        lockTasks.push(deleteDoc(lockDoc.ref));
+        continue;
+      }
+
+      // Admin renamed boothNumber on the same booked booth -> keep lock boothNumber in sync
+      if (savedBooth.boothNumber && lockData.boothNumber !== savedBooth.boothNumber) {
+        lockTasks.push(
+          updateDoc(lockDoc.ref, {
+            boothNumber: savedBooth.boothNumber,
+            exhibitorName: savedBooth.name || lockData.exhibitorName || '',
+            updatedAt: nowIso,
+          })
+        );
+      }
+    }
+
+    if (lockTasks.length > 0) {
+      await Promise.all(lockTasks);
+    }
+  } catch (err) {
+    console.warn('Floorplan boothLocks sync skipped:', err);
+  }
+
+  return mergedBooths;
 }
 
 /**
