@@ -412,9 +412,9 @@ export async function deleteComment(commentId, bannerId) {
 
 function isBoothVacantForSync(booth) {
   if (!booth) return true;
-  if (booth.exhibitorId) return false;
-  const trimmed = (booth.name || '').trim();
-  return !trimmed || trimmed === 'Available' || trimmed === 'TBD';
+  if (booth.exhibitorId || booth.logo) return false;
+  const lower = (booth.name || '').trim().toLowerCase();
+  return !lower || lower === 'available' || lower === 'tbd';
 }
 
 /**
@@ -439,13 +439,16 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
     (Array.isArray(options.baselineBooths) ? options.baselineBooths : []).map((b) => [b.id, b])
   );
 
-  try {
-    const existingSnap = await getDoc(docRef);
+  // Atomic read-merge-write transaction closes the getDoc -> setDoc overwrite window (Race #6)
+  await runTransaction(db, async (tx) => {
+    const existingSnap = await tx.get(docRef);
+    let nextBooths = Array.isArray(floorPlanData.booths) ? floorPlanData.booths : [];
+
     if (existingSnap.exists()) {
       const latestBooths = Array.isArray(existingSnap.data().booths) ? existingSnap.data().booths : [];
       const latestById = new Map(latestBooths.map((b) => [b.id, b]));
 
-      mergedBooths = mergedBooths.map((adminBooth) => {
+      nextBooths = nextBooths.map((adminBooth) => {
         const baseline = baselineById.get(adminBooth.id);
         const latest = latestById.get(adminBooth.id);
         // Preserve a brand-new live booking made while the admin tab was open on an untouched vacant booth
@@ -467,19 +470,18 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
         return adminBooth;
       });
     }
-  } catch (err) {
-    console.warn('Conflict-safe floorplan merge skipped:', err);
-  }
 
-  await setDoc(
-    docRef,
-    {
-      ...floorPlanData,
-      booths: mergedBooths,
-      updatedAt: nowIso,
-    },
-    { merge: true }
-  );
+    mergedBooths = nextBooths;
+    tx.set(
+      docRef,
+      {
+        ...floorPlanData,
+        booths: nextBooths,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+  });
 
   // Sync boothLocks subcollection with admin's saved floor plan
   try {
