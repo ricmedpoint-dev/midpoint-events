@@ -450,6 +450,7 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
   const nowIso = new Date().toISOString();
 
   let mergedBooths = Array.isArray(floorPlanData.booths) ? floorPlanData.booths : [];
+  let explicitlyClearedBoothIds = new Set();
   const baselineById = new Map(
     (Array.isArray(options.baselineBooths) ? options.baselineBooths : []).map((b) => [b.id, b])
   );
@@ -458,6 +459,7 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
   await runTransaction(db, async (tx) => {
     const existingSnap = await tx.get(docRef);
     let nextBooths = Array.isArray(floorPlanData.booths) ? floorPlanData.booths : [];
+    const clearedIds = new Set();
 
     if (existingSnap.exists()) {
       const latestBooths = Array.isArray(existingSnap.data().booths) ? existingSnap.data().booths : [];
@@ -478,11 +480,20 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
             logo: latest.logo ?? null,
           };
         }
+        // Track booths the admin explicitly cleared from occupied -> vacant (clock-skew-safe lock cleanup)
+        if (
+          isBoothVacantForSync(adminBooth) &&
+          ((baseline && !isBoothVacantForSync(baseline)) ||
+            (!baseline && latest && !isBoothVacantForSync(latest)))
+        ) {
+          clearedIds.add(adminBooth.id);
+        }
         return adminBooth;
       });
     }
 
     mergedBooths = nextBooths;
+    explicitlyClearedBoothIds = clearedIds;
     tx.set(
       docRef,
       {
@@ -510,12 +521,12 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
         continue;
       }
 
-      // Admin cleared booth back to Available -> remove stale booked/reserved lock
-      // (timestamp guard protects any brand-new booking lock written milliseconds after tx commit)
+      // Admin explicitly cleared an occupied booth back to Available -> remove its stale booked/reserved lock
+      // (already-vacant booths are NOT in explicitlyClearedBoothIds, so concurrent post-tx bookings are immune to clock skew!)
       if (isBoothVacantForSync(savedBooth)) {
         if (
-          (lockData.status === 'booked' || lockData.status === 'reserved') &&
-          (!lockData.updatedAt || String(lockData.updatedAt) <= nowIso)
+          explicitlyClearedBoothIds.has(lockDoc.id) &&
+          (lockData.status === 'booked' || lockData.status === 'reserved')
         ) {
           lockTasks.push(deleteDoc(lockDoc.ref));
         }
