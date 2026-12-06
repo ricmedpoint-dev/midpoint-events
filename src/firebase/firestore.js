@@ -412,9 +412,24 @@ export async function deleteComment(commentId, bannerId) {
 
 function isBoothVacantForSync(booth) {
   if (!booth) return true;
-  if (booth.exhibitorId || booth.logo) return false;
-  const lower = (booth.name || '').trim().toLowerCase();
+  if (String(booth.exhibitorId || '').trim() || String(booth.logo || '').trim()) return false;
+  const lower = String(booth.name || '').trim().toLowerCase();
   return !lower || lower === 'available' || lower === 'tbd';
+}
+
+function normalizeBoothAssignmentKey(booth) {
+  if (!booth) return '';
+  if (isBoothVacantForSync(booth)) return '__VACANT__';
+  return [
+    String(booth.name || '').trim().toLowerCase(),
+    String(booth.exhibitorId || '').trim(),
+    String(booth.logo || '').trim(),
+    String(booth.sponsorType || '').trim().toLowerCase(),
+  ].join('|');
+}
+
+function hasSameBoothAssignment(a, b) {
+  return normalizeBoothAssignmentKey(a) === normalizeBoothAssignmentKey(b);
 }
 
 /**
@@ -451,17 +466,13 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
       nextBooths = nextBooths.map((adminBooth) => {
         const baseline = baselineById.get(adminBooth.id);
         const latest = latestById.get(adminBooth.id);
-        // Preserve a brand-new live booking made while the admin tab was open on an untouched vacant booth
-        if (
-          baseline &&
-          isBoothVacantForSync(baseline) &&
-          isBoothVacantForSync(adminBooth) &&
-          latest &&
-          !isBoothVacantForSync(latest)
-        ) {
+        // Untouched-assignment merge: if the admin did NOT change this booth's assignment relative
+        // to when they opened the builder (`baseline`), preserve `latest`'s live assignment
+        // (covers concurrent new bookings, cancellations back to Available, AND re-bookings!).
+        if (baseline && latest && hasSameBoothAssignment(adminBooth, baseline)) {
           return {
             ...adminBooth,
-            name: latest.name,
+            name: latest.name ?? 'Available',
             exhibitorId: latest.exhibitorId ?? null,
             sponsorType: latest.sponsorType ?? '',
             logo: latest.logo ?? null,
@@ -499,11 +510,21 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
         continue;
       }
 
-      // Admin cleared booth back to Available -> remove stale booked/reserved lock (keep live checkout soft_held)
+      // Admin cleared booth back to Available -> remove stale booked/reserved lock
+      // (timestamp guard protects any brand-new booking lock written milliseconds after tx commit)
       if (isBoothVacantForSync(savedBooth)) {
-        if (lockData.status === 'booked' || lockData.status === 'reserved') {
+        if (
+          (lockData.status === 'booked' || lockData.status === 'reserved') &&
+          (!lockData.updatedAt || String(lockData.updatedAt) <= nowIso)
+        ) {
           lockTasks.push(deleteDoc(lockDoc.ref));
         }
+        continue;
+      }
+
+      // Admin manually assigned an exhibitor to a booth that had a temporary checkout soft_held lock -> clear stale hold
+      if (lockData.status === 'soft_held') {
+        lockTasks.push(deleteDoc(lockDoc.ref));
         continue;
       }
 
