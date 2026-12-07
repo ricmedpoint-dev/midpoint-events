@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, memo } from 'react';
 import { X, Plus, RotateCw, Save, Trash2, ZoomIn, ZoomOut, Grid3X3, ChevronDown, ChevronUp, Move, DoorOpen, Copy, Edit2, Search } from 'lucide-react';
 import { saveFloorPlan, getFloorPlan } from '../firebase/firestore';
 import { normalizeColor, findMatchingTier } from '../utils/color';
+import { getOccupiedBoothLabel } from '../utils/floorPlanLabel';
 import '../styles/FloorPlan.css';
 
 const GATE_PADDING = 60; // px of white space outside the grid for entrance/exit markers
@@ -41,6 +42,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
       return {
         ...booth,
         name: exhibitor.name,
+        shortName: exhibitor.shortName || '',
         logo: exhibitor.logo,
         sponsorType: exhibitor.sponsorType,
         exhibitorId: exhibitor.id,
@@ -60,6 +62,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
       return {
         ...booth,
         name: 'Available',
+        shortName: '',
         logo: null,
         sponsorType: null,
         color: resolvedColor
@@ -346,6 +349,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
           ...b,
           boothNumber: newBooth.boothNumber.trim(),
           name: finalName,
+          shortName: exhibitor?.shortName || '',
           sponsorType: sponsorType,
           widthM: Math.max(1, Math.min(gridWidth, parseInt(newBooth.widthM) || 1)),
           heightM: Math.max(1, Math.min(gridHeight, parseInt(newBooth.heightM) || 1)),
@@ -363,6 +367,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
         id: generateId(),
         boothNumber: newBooth.boothNumber.trim(),
         name: finalName,
+        shortName: exhibitor?.shortName || '',
         sponsorType: sponsorType,
         widthM: Math.max(1, Math.min(gridWidth, parseInt(newBooth.widthM) || 1)),
         heightM: Math.max(1, Math.min(gridHeight, parseInt(newBooth.heightM) || 1)),
@@ -1572,10 +1577,13 @@ const Booth = memo(({ booth, isSelected, isDragging, hasCollision, onPointerDown
   const bH = booth.heightM * CELL_SIZE;
   const safeColor = normalizeColor(booth.color, AVAILABLE_DEFAULT_COLOR);
   const textColor = getContrastColor(safeColor);
+  const isOccupied = Boolean(booth.name && booth.name !== 'Available' && booth.name !== 'TBD');
+  const occupiedLabel = isOccupied ? getOccupiedBoothLabel(booth.name, booth.shortName, bW, bH) : null;
 
   return (
     <div
-      className={`fp-booth fp-booth-draggable ${isSelected ? 'is-selected' : ''} ${isDragging ? 'is-dragging' : ''} ${hasCollision ? 'has-collision' : ''}`}
+      className={`fp-booth fp-booth-draggable ${isOccupied ? 'is-occupied' : ''} ${isSelected ? 'is-selected' : ''} ${isDragging ? 'is-dragging' : ''} ${hasCollision ? 'has-collision' : ''}`}
+      title={isOccupied ? `${booth.boothNumber} — ${booth.name}` : `Booth ${booth.boothNumber} (Available)`}
       style={{
         left: `${booth.x * CELL_SIZE}px`,
         top: `${booth.y * CELL_SIZE}px`,
@@ -1583,6 +1591,7 @@ const Booth = memo(({ booth, isSelected, isDragging, hasCollision, onPointerDown
         height: `${bH}px`,
         background: safeColor,
         color: textColor,
+        padding: isOccupied ? (bH <= 85 ? '14px 4px 4px 4px' : '20px 6px 6px 6px') : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, booth)}
       onDoubleClick={() => onDoubleClick(booth)}
@@ -1597,9 +1606,23 @@ const Booth = memo(({ booth, isSelected, isDragging, hasCollision, onPointerDown
           >↻</button>
         </div>
       )}
-      <div className="fp-booth-number">{booth.boothNumber}</div>
-      {(bW > 50 || bH > 50) && (
-        <div className="fp-booth-name">{booth.name}</div>
+      {isOccupied ? (
+        <>
+          <div className="fp-booth-number is-corner">{booth.boothNumber}</div>
+          <div
+            className="fp-booth-name is-occupied-name"
+            style={{ fontSize: `${occupiedLabel.fontSize}px` }}
+          >
+            {occupiedLabel.text}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="fp-booth-number">{booth.boothNumber}</div>
+          {(bW > 50 || bH > 50) && (
+            <div className="fp-booth-name">{booth.name}</div>
+          )}
+        </>
       )}
     </div>
   );

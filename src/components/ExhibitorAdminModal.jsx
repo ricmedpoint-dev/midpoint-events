@@ -47,6 +47,7 @@ export default function ExhibitorAdminModal({
 
   const [formData, setFormData] = useState({
     name: '',
+    shortName: '',
     sponsorType: defaultTier,
     otherSponsorType: '',
     logo: '',
@@ -89,6 +90,7 @@ export default function ExhibitorAdminModal({
     if (exhibitor) {
       setFormData({
         name: exhibitor.name || '',
+        shortName: exhibitor.shortName || '',
         sponsorType: exhibitor.sponsorType || 'Participations',
         otherSponsorType: exhibitor.otherSponsorType || '',
         logo: exhibitor.logo || '',
@@ -102,6 +104,7 @@ export default function ExhibitorAdminModal({
     } else {
       setFormData({
         name: '',
+        shortName: '',
         sponsorType: sponsorTiers?.[0]?.label || 'Participations',
         otherSponsorType: '',
         logo: '',
@@ -379,6 +382,7 @@ export default function ExhibitorAdminModal({
       const data = {
         ...formData,
         name: trimmedName,
+        shortName: (formData.shortName || '').trim(),
         website: normalizeWebsiteUrl(formData.website),
         eventId,
         videoUrl: transformVideoUrl(formData.videoUrl.trim())
@@ -398,6 +402,7 @@ export default function ExhibitorAdminModal({
           await assignExhibitorToFloorPlanBooth(eventId, selectedBoothId || null, {
             id: savedExhibitorId,
             name: trimmedName,
+            shortName: data.shortName,
             prevName: exhibitor?.name || trimmedName,
             logo: data.logo,
             sponsorType: data.sponsorType
@@ -461,14 +466,28 @@ export default function ExhibitorAdminModal({
             {exhibitor ? 'Edit Exhibitor' : 'Add New Exhibitor'}
           </h3>
 
-          <div className="form-group">
-            <label>Exhibitor Name *</label>
-            <input
-              required
-              value={formData.name}
-              onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
-              placeholder="Company Name"
-            />
+          <div className="exhibitor-form-row">
+            <div className="form-group">
+              <label>Exhibitor Name *</label>
+              <input
+                required
+                value={formData.name}
+                onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
+                placeholder="Company Name"
+              />
+            </div>
+
+            <div className="form-group">
+              <label>Short Name / Abbreviation (Optional)</label>
+              <input
+                value={formData.shortName}
+                onChange={e => setFormData(prev => ({ ...prev, shortName: e.target.value }))}
+                placeholder="e.g., AUS, BUiD, HCT"
+              />
+              <small style={{ display: 'block', marginTop: '5px', color: '#666', fontSize: '0.75rem' }}>
+                Shown on the floor plan booth if set; otherwise auto-abbreviated when long.
+              </small>
+            </div>
           </div>
 
           <div className="form-group" style={{ marginBottom: '20px' }}>

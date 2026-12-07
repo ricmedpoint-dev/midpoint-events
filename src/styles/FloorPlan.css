@@ -588,6 +588,38 @@
   text-shadow: 0 1px 2px rgba(0,0,0,0.2);
 }
 
+/* Occupied booth layout: corner booth number + larger multi-line / abbreviated exhibitor name */
+.fp-booth.is-occupied {
+  box-sizing: border-box;
+  justify-content: center;
+}
+
+.fp-booth-number.is-corner {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+  margin-bottom: 0;
+  opacity: 0.85;
+  text-shadow: none;
+}
+
+.fp-booth-name.is-occupied-name {
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  white-space: normal;
+  overflow: hidden;
+  text-overflow: unset;
+  max-width: 100%;
+  width: 100%;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-shadow: none;
+}
+
 /* Mini logo removed from grid */
 
 /* ── Booth Drag Handle on Builder ── */

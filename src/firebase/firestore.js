@@ -475,6 +475,7 @@ export async function saveFloorPlan(eventId, floorPlanData, options = {}) {
           return {
             ...adminBooth,
             name: latest.name ?? 'Available',
+            shortName: latest.shortName ?? '',
             exhibitorId: latest.exhibitorId ?? null,
             sponsorType: latest.sponsorType ?? '',
             logo: latest.logo ?? null,
@@ -630,6 +631,7 @@ export async function assignExhibitorToFloorPlanBooth(eventId, targetBoothId, ex
         return {
           ...b,
           name: exhibitorData.name || b.name || 'Available',
+          shortName: exhibitorData.shortName || '',
           exhibitorId,
           logo: exhibitorData.logo || null,
           sponsorType: exhibitorData.sponsorType || '',
@@ -641,6 +643,7 @@ export async function assignExhibitorToFloorPlanBooth(eventId, targetBoothId, ex
         return {
           ...b,
           name: 'Available',
+          shortName: '',
           exhibitorId: null,
           logo: null,
           sponsorType: '',

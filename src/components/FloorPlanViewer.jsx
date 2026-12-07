@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, memo } from 'react';
 import { X, ZoomIn, ZoomOut, Move, Grid3X3, Download, ChevronDown, Palette, Eye } from 'lucide-react';
 import { getFloorPlan } from '../firebase/firestore';
 import { normalizeColor, findMatchingTier } from '../utils/color';
+import { getOccupiedBoothLabel } from '../utils/floorPlanLabel';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import '../styles/FloorPlan.css';
@@ -51,6 +52,7 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
       return {
         ...booth,
         name: exhibitor.name,
+        shortName: exhibitor.shortName || '',
         logo: exhibitor.logo,
         sponsorType: exhibitor.sponsorType,
         exhibitorId: exhibitor.id
@@ -58,7 +60,7 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
     }
 
     if (booth.exhibitorId) {
-      return { ...booth, name: 'Available', logo: null, sponsorType: null };
+      return { ...booth, name: 'Available', shortName: '', logo: null, sponsorType: null };
     }
 
     return booth;
@@ -843,6 +845,7 @@ export default function FloorPlanViewer({ isOpen, onClose, eventId, sponsorTiers
                           onDetail={setDetailBooth}
                           isFocused={focusedBoothId === booth.id}
                           isDimmed={isDimmed}
+                          isMonoMode={colorMode === 'mono'}
                         />
                       );
                     })}
@@ -984,15 +987,19 @@ function getContrastColor(hex) {
   return brightness > 155 ? '#1a1a2e' : '#ffffff';
 }
 
-const Booth = memo(({ booth, onDetail, isFocused, isDimmed }) => {
+const Booth = memo(({ booth, onDetail, isFocused, isDimmed, isMonoMode }) => {
   const bW = booth.widthM * CELL_SIZE;
   const bH = booth.heightM * CELL_SIZE;
   const safeColor = normalizeColor(booth.color, AVAILABLE_DEFAULT_COLOR);
   const textColor = getContrastColor(safeColor);
+  const isOccupied = Boolean(booth.name && booth.name !== 'Available' && booth.name !== 'TBD');
+  const occupiedLabel = isOccupied ? getOccupiedBoothLabel(booth.name, booth.shortName, bW, bH) : null;
+  const occupiedNameColor = isMonoMode ? '#E31E24' : textColor;
 
   return (
     <div
-      className={`fp-booth ${isFocused ? 'is-focused' : ''}`}
+      className={`fp-booth ${isOccupied ? 'is-occupied' : ''} ${isFocused ? 'is-focused' : ''}`}
+      title={isOccupied ? `${booth.boothNumber} — ${booth.name}` : `Booth ${booth.boothNumber} (Available)`}
       style={{
         left: `${booth.x * CELL_SIZE}px`,
         top: `${booth.y * CELL_SIZE}px`,
@@ -1000,6 +1007,7 @@ const Booth = memo(({ booth, onDetail, isFocused, isDimmed }) => {
         height: `${bH}px`,
         background: safeColor,
         color: textColor,
+        padding: isOccupied ? (bH <= 85 ? '14px 4px 4px 4px' : '20px 6px 6px 6px') : undefined,
         opacity: isDimmed && !isFocused ? 0.5 : 1,
         boxShadow: isFocused ? '0 0 0 3px #ffffff, 0 0 0 6px var(--color-primary), 0 0 20px rgba(0,0,0,0.3)' : undefined,
         zIndex: isFocused ? 50 : 1,
@@ -1010,9 +1018,26 @@ const Booth = memo(({ booth, onDetail, isFocused, isDimmed }) => {
         onDetail(booth);
       }}
     >
-      <div className="fp-booth-number">{booth.boothNumber}</div>
-      {(bW > 50 || bH > 50) && (
-        <div className="fp-booth-name">{booth.name}</div>
+      {isOccupied ? (
+        <>
+          <div className="fp-booth-number is-corner">{booth.boothNumber}</div>
+          <div
+            className="fp-booth-name is-occupied-name"
+            style={{
+              fontSize: `${occupiedLabel.fontSize}px`,
+              color: occupiedNameColor,
+            }}
+          >
+            {occupiedLabel.text}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="fp-booth-number">{booth.boothNumber}</div>
+          {(bW > 50 || bH > 50) && (
+            <div className="fp-booth-name">{booth.name}</div>
+          )}
+        </>
       )}
     </div>
   );
