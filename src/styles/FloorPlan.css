@@ -963,6 +963,50 @@
   color: #EF4444;
 }
 
+.fp-gate-draggable {
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.fp-gate-draggable:active,
+.fp-gate-draggable.is-dragging {
+  cursor: grabbing;
+}
+
+.fp-gate-block.fp-gate-draggable {
+  z-index: 6;
+  transition: box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.fp-gate-block.fp-gate-draggable:hover {
+  background: rgba(16, 185, 129, 0.25);
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.25);
+}
+
+.fp-gate-block.is-exit.fp-gate-draggable:hover {
+  background: rgba(239, 68, 68, 0.25);
+  box-shadow: 0 2px 10px rgba(239, 68, 68, 0.25);
+}
+
+.fp-gate-block.fp-gate-draggable.is-selected,
+.fp-gate-block.fp-gate-draggable.is-dragging {
+  z-index: 20;
+  border-style: solid;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.35), 0 4px 14px rgba(0, 0, 0, 0.15);
+}
+
+.fp-gate-block.is-exit.fp-gate-draggable.is-selected,
+.fp-gate-block.is-exit.fp-gate-draggable.is-dragging {
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35), 0 4px 14px rgba(0, 0, 0, 0.15);
+}
+
+.fp-gate-marker.fp-gate-draggable.is-dragging {
+  opacity: 0.85;
+  z-index: 25;
+}
+
 .fp-gate-arrow {
   width: 0;
   height: 0;

@@ -100,10 +100,10 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
 
   // Gates (Entrance/Exit)
   const [gates, setGates] = useState([]);
+  const [selectedGateId, setSelectedGateId] = useState(null);
   const [newGate, setNewGate] = useState({
     type: 'entrance',
     side: 'bottom',
-    position: 0,
     widthM: 3,
     label: 'Main Entrance',
     depthPosition: 'inside'
@@ -124,6 +124,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
 
   // Drag state
   const [dragging, setDragging] = useState(null);
+  const [draggingGate, setDraggingGate] = useState(null);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
 
   // Zoom/Pan
@@ -273,47 +274,74 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
     }
   };
 
+  // Find an open initial position along a gate side (prefers center of the selected side)
+  const findInitialGatePosition = (side, widthM, existingGates) => {
+    const maxLen = (side === 'top' || side === 'bottom') ? gridWidth : gridHeight;
+    const maxPos = Math.max(0, maxLen - widthM);
+    const centerPos = Math.round((maxPos / 2) * 2) / 2;
+    const sameSide = existingGates.filter(g => g.side === side);
+    const overlaps = (pos) =>
+      sameSide.some(g => !(pos + widthM <= g.position || g.position + g.widthM <= pos));
+
+    if (!overlaps(centerPos)) return centerPos;
+    for (let offset = 1; offset <= maxPos; offset++) {
+      if (centerPos + offset <= maxPos && !overlaps(centerPos + offset)) return centerPos + offset;
+      if (centerPos - offset >= 0 && !overlaps(centerPos - offset)) return centerPos - offset;
+    }
+    return centerPos;
+  };
+
   // Gate CRUD
   const handleAddGate = (e) => {
     e.preventDefault();
     const maxLen = (newGate.side === 'top' || newGate.side === 'bottom') ? gridWidth : gridHeight;
-    const pos = Math.max(0, Math.min(maxLen - (parseInt(newGate.widthM) || 1), parseInt(newGate.position) || 0));
+    const clampedWidth = Math.max(1, Math.min(maxLen, parseInt(newGate.widthM) || 1));
 
     if (editingGateId) {
       setGates(prev => prev.map(g => {
         if (g.id !== editingGateId) return g;
+        const sideChanged = g.side !== newGate.side;
+        const nextPos = sideChanged
+          ? findInitialGatePosition(newGate.side, clampedWidth, prev.filter(item => item.id !== editingGateId))
+          : Math.max(0, Math.min(maxLen - clampedWidth, g.position ?? 0));
         return {
           ...g,
           type: newGate.type,
           side: newGate.side,
-          position: pos,
-          widthM: Math.max(1, Math.min(maxLen, parseInt(newGate.widthM) || 1)),
+          position: nextPos,
+          widthM: clampedWidth,
           label: newGate.label.trim() || (newGate.type === 'entrance' ? 'Entrance' : 'Exit'),
           depthPosition: newGate.depthPosition || 'inside'
         };
       }));
+      setSelectedGateId(editingGateId);
       setEditingGateId(null);
     } else {
+      const gateId = 'gate-' + Math.random().toString(36).substr(2, 9);
+      const pos = findInitialGatePosition(newGate.side, clampedWidth, gates);
       const gate = {
-        id: 'gate-' + Math.random().toString(36).substr(2, 9),
+        id: gateId,
         type: newGate.type,
         side: newGate.side,
         position: pos,
-        widthM: Math.max(1, Math.min(maxLen, parseInt(newGate.widthM) || 1)),
+        widthM: clampedWidth,
         label: newGate.label.trim() || (newGate.type === 'entrance' ? 'Entrance' : 'Exit'),
         depthPosition: newGate.depthPosition || 'inside'
       };
       setGates(prev => [...prev, gate]);
+      setSelectedGateId(gateId);
+      setSelectedBoothId(null);
     }
-    setNewGate({ type: 'entrance', side: 'bottom', position: 0, widthM: 3, label: '', depthPosition: 'inside' });
+    setNewGate({ type: 'entrance', side: 'bottom', widthM: 3, label: '', depthPosition: 'inside' });
   };
 
   const handleEditGate = (gate) => {
     setEditingGateId(gate.id);
+    setSelectedGateId(gate.id);
+    setSelectedBoothId(null);
     setNewGate({
       type: gate.type,
       side: gate.side,
-      position: gate.position,
       widthM: gate.widthM,
       label: gate.label,
       depthPosition: gate.depthPosition || 'inside'
@@ -325,11 +353,13 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
 
   const handleCancelGateEdit = () => {
     setEditingGateId(null);
-    setNewGate({ type: 'entrance', side: 'bottom', position: 0, widthM: 3, label: '', depthPosition: 'inside' });
+    setNewGate({ type: 'entrance', side: 'bottom', widthM: 3, label: '', depthPosition: 'inside' });
   };
 
   const handleDeleteGate = (id) => {
     setGates(prev => prev.filter(g => g.id !== id));
+    if (selectedGateId === id) setSelectedGateId(null);
+    if (editingGateId === id) handleCancelGateEdit();
   };
 
   // Add/Update booth
@@ -618,12 +648,34 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
     e.stopPropagation();
     e.preventDefault();
     setSelectedBoothId(booth.id);
+    setSelectedGateId(null);
     const coords = getGridCoords(e.clientX, e.clientY);
     setDragOffset({
       x: coords.x - booth.x * CELL_SIZE,
       y: coords.y - booth.y * CELL_SIZE
     });
     setDragging(booth.id);
+  }, [getGridCoords]);
+
+  const handleGatePointerDown = useCallback((e, gate) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedGateId(gate.id);
+    setSelectedBoothId(null);
+    const coords = getGridCoords(e.clientX, e.clientY);
+    const isHorizontal = gate.side === 'top' || gate.side === 'bottom';
+    const depth = gate.depthPosition || 'inside';
+    const startInwardM = depth === 'inside' ? 0.5 : depth === 'outside' ? -0.5 : 0;
+
+    setDraggingGate({
+      id: gate.id,
+      side: gate.side,
+      widthM: gate.widthM,
+      startPos: gate.position || 0,
+      startInwardM,
+      startParallelPx: isHorizontal ? coords.x : coords.y,
+      startPerpPx: isHorizontal ? coords.y : coords.x,
+    });
   }, [getGridCoords]);
 
   // Auto-scroll sidebar to selected booth
@@ -651,6 +703,41 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
         const clampedY = Math.max(0, Math.min(gridHeight - b.heightM, snappedY));
         return { ...b, x: clampedX, y: clampedY };
       }));
+    } else if (draggingGate) {
+      e.preventDefault();
+      const coords = getGridCoords(e.clientX, e.clientY);
+      const { id, side, widthM, startPos, startInwardM, startParallelPx, startPerpPx } = draggingGate;
+      const isHorizontal = side === 'top' || side === 'bottom';
+      const maxLen = isHorizontal ? gridWidth : gridHeight;
+
+      const curParallelPx = isHorizontal ? coords.x : coords.y;
+      const curPerpPx = isHorizontal ? coords.y : coords.x;
+
+      // Slide along the selected side snapped to 0.5m increments
+      const rawPos = startPos + (curParallelPx - startParallelPx) / CELL_SIZE;
+      const snappedPos = Math.round(rawPos * 2) / 2;
+      const clampedPos = Math.max(0, Math.min(Math.max(0, maxLen - widthM), snappedPos));
+
+      // Compute inward movement perpendicular to the selected side and snap strictly to inside / centered / outside
+      const deltaInwardM =
+        (side === 'top' || side === 'left')
+          ? (curPerpPx - startPerpPx) / CELL_SIZE
+          : (startPerpPx - curPerpPx) / CELL_SIZE;
+      const nextInwardM = startInwardM + deltaInwardM;
+      const nextDepth =
+        nextInwardM <= -0.25 ? 'outside' :
+        nextInwardM >= 0.25 ? 'inside' :
+        'centered';
+
+      setGates(prev => prev.map(g => {
+        if (g.id !== id) return g;
+        if (g.position === clampedPos && (g.depthPosition || 'inside') === nextDepth) return g;
+        return { ...g, position: clampedPos, depthPosition: nextDepth };
+      }));
+
+      if (editingGateId === id) {
+        setNewGate(prev => (prev.depthPosition === nextDepth ? prev : { ...prev, depthPosition: nextDepth }));
+      }
     } else if (isPanning && touchCount.current <= 1) {
       const dx = e.clientX - panStart.current.x;
       const dy = e.clientY - panStart.current.y;
@@ -659,19 +746,21 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
         y: panStart.current.panY + dy
       });
     }
-  }, [dragging, dragOffset, gridWidth, gridHeight, getGridCoords, isPanning]);
+  }, [dragging, draggingGate, editingGateId, dragOffset, gridWidth, gridHeight, getGridCoords, isPanning]);
 
   const handlePointerUp = useCallback(() => {
     setDragging(null);
+    setDraggingGate(null);
     setIsPanning(false);
   }, []);
 
   // Pan with middle-click or grid background drag
   const handleGridAreaPointerDown = useCallback((e) => {
-    // Only start pan if clicking on the grid area background (not a booth)
+    // Only start pan if clicking on the grid area background (not a booth or gate)
     if (e.target === gridAreaRef.current || e.target.closest('.fp-grid-wrapper')) {
-      if (!e.target.closest('.fp-booth')) {
+      if (!e.target.closest('.fp-booth') && !e.target.closest('.fp-gate-block') && !e.target.closest('.fp-gate-marker')) {
         setSelectedBoothId(null);
+        setSelectedGateId(null);
         setIsPanning(true);
         panStart.current = {
           x: e.clientX,
@@ -687,9 +776,11 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
     if (!isOpen) return;
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
   }, [isOpen, handlePointerMove, handlePointerUp]);
 
@@ -719,6 +810,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
     touchCount.current = e.touches.length;
     if (e.touches.length === 2) {
       setIsPanning(false);
+      setDraggingGate(null);
       const dx = e.touches[0].clientX - e.touches[1].clientX;
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       const dist = Math.hypot(dx, dy);
@@ -957,35 +1049,47 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
                     <div className="fp-booth-list-title" style={{ marginTop: '16px' }}>
                       <span>Entrance / Exit ({gates.length})</span>
                     </div>
-                    {gates.map(g => (
-                      <div key={g.id} className="fp-booth-item">
+                    {gates.map(g => {
+                      const depthLabel =
+                        g.depthPosition === 'outside' ? '1m outside' :
+                        g.depthPosition === 'centered' ? 'middle (50/50)' :
+                        '1m inside';
+                      return (
                         <div
-                          className="fp-booth-color-dot"
-                          style={{ background: g.type === 'entrance' ? '#10B981' : '#EF4444', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                          key={g.id}
+                          className={`fp-booth-item ${selectedGateId === g.id ? 'active' : ''}`}
+                          onClick={() => { setSelectedGateId(g.id); setSelectedBoothId(null); }}
                         >
-                          <DoorOpen size={14} style={{ color: '#fff' }} />
-                        </div>
-                        <div className="fp-booth-item-info">
-                          <div className="fp-booth-item-number">{g.label}</div>
-                          <div className="fp-booth-item-name">{g.type === 'entrance' ? 'Entrance' : 'Exit'} · {g.side} side</div>
-                        </div>
-                        <div className="fp-booth-item-size">{g.widthM}m</div>
-                        <div className="fp-booth-item-actions">
-                          <button
-                            onClick={(e) => { e.stopPropagation(); handleEditGate(g); }}
-                            title="Edit Gate"
+                          <div
+                            className="fp-booth-color-dot"
+                            style={{ background: g.type === 'entrance' ? '#10B981' : '#EF4444', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                           >
-                            <Edit2 size={14} />
-                          </button>
-                          <button
-                            onClick={(e) => { e.stopPropagation(); handleDeleteGate(g.id); }}
-                            title="Delete"
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                            <DoorOpen size={14} style={{ color: '#fff' }} />
+                          </div>
+                          <div className="fp-booth-item-info">
+                            <div className="fp-booth-item-number">{g.label}</div>
+                            <div className="fp-booth-item-name">
+                              {g.type === 'entrance' ? 'Entrance' : 'Exit'} · {g.side} · {depthLabel}
+                            </div>
+                          </div>
+                          <div className="fp-booth-item-size">{g.widthM}m</div>
+                          <div className="fp-booth-item-actions">
+                            <button
+                              onClick={(e) => { e.stopPropagation(); handleEditGate(g); }}
+                              title="Edit Gate"
+                            >
+                              <Edit2 size={14} />
+                            </button>
+                            <button
+                              onClick={(e) => { e.stopPropagation(); handleDeleteGate(g.id); }}
+                              title="Delete"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </>
                 )}
               </div>
@@ -1174,23 +1278,25 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
                 </div>
                 <div className="fp-form-row">
                   <div className="fp-input-group">
-                    <label>Position (m)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={newGate.position}
-                      onChange={e => setNewGate(prev => ({ ...prev, position: parseInt(e.target.value) || 0 }))}
-                    />
-                  </div>
-                  <div className="fp-input-group">
                     <label>Width (m)</label>
                     <input
                       type="number"
                       min={1}
-                      max={gridWidth}
+                      max={(newGate.side === 'top' || newGate.side === 'bottom') ? gridWidth : gridHeight}
                       value={newGate.widthM}
                       onChange={e => setNewGate(prev => ({ ...prev, widthM: parseInt(e.target.value) || 1 }))}
                     />
+                  </div>
+                  <div className="fp-input-group" style={{ flex: 1 }}>
+                    <label>Depth Position</label>
+                    <select
+                      value={newGate.depthPosition}
+                      onChange={e => setNewGate(prev => ({ ...prev, depthPosition: e.target.value }))}
+                    >
+                      <option value="inside">1m Inside</option>
+                      <option value="centered">Middle (50% / 50%)</option>
+                      <option value="outside">1m Outside</option>
+                    </select>
                   </div>
                 </div>
                 <div className="fp-form-row">
@@ -1202,18 +1308,10 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
                       onChange={e => setNewGate(prev => ({ ...prev, label: e.target.value }))}
                     />
                   </div>
-                  <div className="fp-input-group" style={{ flex: 1 }}>
-                    <label>Depth Position</label>
-                    <select
-                      value={newGate.depthPosition}
-                      onChange={e => setNewGate(prev => ({ ...prev, depthPosition: e.target.value }))}
-                    >
-                      <option value="inside">1m Inside</option>
-                      <option value="centered">Centered (0.5m)</option>
-                      <option value="outside">1m Outside</option>
-                    </select>
-                  </div>
                 </div>
+                <p style={{ fontSize: '0.72rem', color: '#64748b', margin: '0 0 8px 0', lineHeight: 1.35 }}>
+                  Drag any gate directly on the floor plan along its selected side — snaps to 1m inside, middle (50/50), or 1m outside.
+                </p>
                 <div className="fp-btn-group-row">
                   <button type="submit" className="fp-add-booth-btn" style={{ background: '#10B981' }}>
                     {editingGateId ? 'Update Gate' : <><Plus size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} /> Add Gate</>}
@@ -1244,7 +1342,7 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
               style={{ touchAction: 'none' }}
             >
               <div
-                className={`fp-grid-wrapper ${dragging ? 'is-dragging' : ''}`}
+                className={`fp-grid-wrapper ${dragging || draggingGate ? 'is-dragging' : ''}`}
                 style={{
                   transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                   padding: `${GATE_PADDING}px`,
@@ -1325,8 +1423,10 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
                   return (
                     <div
                       key={gate.id}
-                      className="fp-gate-marker"
+                      className={`fp-gate-marker fp-gate-draggable ${selectedGateId === gate.id ? 'is-selected' : ''} ${draggingGate?.id === gate.id ? 'is-dragging' : ''}`}
                       style={style}
+                      onPointerDown={(e) => handleGatePointerDown(e, gate)}
+                      title={`Drag to move ${gate.label} along ${gate.side} side`}
                     >
                       <div className="fp-gate-arrow" style={arrowStyle} />
                       <div className="fp-gate-label" style={{ color }}>{gate.label}</div>
@@ -1390,8 +1490,10 @@ export default function FloorPlanBuilder({ isOpen, onClose, eventId, onSaved, ex
                     return (
                       <div
                         key={`gate-block-${gate.id}`}
-                        className={`fp-gate-block ${!isEntrance ? 'is-exit' : ''}`}
+                        className={`fp-gate-block fp-gate-draggable ${!isEntrance ? 'is-exit' : ''} ${selectedGateId === gate.id ? 'is-selected' : ''} ${draggingGate?.id === gate.id ? 'is-dragging' : ''}`}
                         style={blockStyle}
+                        onPointerDown={(e) => handleGatePointerDown(e, gate)}
+                        title={`Drag to move ${gate.label} along ${gate.side} side`}
                       >
                         {gate.widthM}m
                       </div>
