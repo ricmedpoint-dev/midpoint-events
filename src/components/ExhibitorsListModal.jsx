@@ -1,54 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, GraduationCap, MapPin, Award, Search, Globe } from 'lucide-react';
-
-const COUNTRY_CODES = {
-  'United Arab Emirates': 'ae',
-  'UAE': 'ae',
-  'Saudi Arabia': 'sa',
-  'KSA': 'sa',
-  'Qatar': 'qa',
-  'Oman': 'om',
-  'Kuwait': 'kw',
-  'Bahrain': 'bh',
-  'UK': 'gb',
-  'USA': 'us',
-  'Canada': 'ca',
-  'Australia': 'au',
-  'Jordan': 'jo',
-  'Lebanon': 'lb',
-  'Egypt': 'eg',
-  'Malaysia': 'my',
-  'Turkey': 'tr',
-  'India': 'in',
-  'Pakistan': 'pk',
-  'France': 'fr',
-  'Germany': 'de',
-  'Spain': 'es',
-  'Italy': 'it',
-  'China': 'cn',
-  'Japan': 'jp',
-  'Switzerland': 'ch',
-  'Ireland': 'ie',
-  'New Zealand': 'nz',
-  'Singapore': 'sg',
-};
-
-const getNormalizedCountry = (countryName) => {
-  if (!countryName) return 'Other';
-  const match = Object.keys(COUNTRY_CODES).find(k => 
-    countryName.toLowerCase().includes(k.toLowerCase())
-  );
-  if (countryName.toLowerCase().includes('emirates') || countryName.toLowerCase().includes('uae')) return 'UAE';
-  if (countryName.toLowerCase() === 'ksa' || countryName.toLowerCase().includes('saudi')) return 'Saudi Arabia';
-  return match || countryName;
-};
-
-const getFlagUrl = (countryName) => {
-  const normalized = getNormalizedCountry(countryName);
-  const code = COUNTRY_CODES[normalized] || COUNTRY_CODES[Object.keys(COUNTRY_CODES).find(k => normalized?.includes(k))];
-  if (!code) return null;
-  return `https://flagcdn.com/w40/${code.toLowerCase()}.png`;
-};
+import { getNormalizedCountry, getCountryFlagUrl } from '../utils/countries';
+import { findMatchingTier } from '../utils/color';
 
 export default function ExhibitorsListModal({ isOpen, onClose, exhibitors, eventColor, sponsorTiers }) {
   const [groupBy, setGroupBy] = useState('tier'); // 'tier' or 'country'
@@ -80,11 +33,41 @@ export default function ExhibitorsListModal({ isOpen, onClose, exhibitors, event
         { label: 'Participations' }
       ];
       
-      return tiers.map(tier => ({
-        title: tier.label,
-        icon: <Award size={18} />,
-        items: filteredExhibitors.filter(ex => ex.sponsorType === tier.label)
-      })).filter(group => group.items.length > 0);
+      const assignedIds = new Set();
+      const groups = tiers.map(tier => {
+        const items = filteredExhibitors.filter(ex => {
+          if (assignedIds.has(ex.id)) return false;
+          const matched = findMatchingTier([tier], ex.sponsorType);
+          if (matched) {
+            assignedIds.add(ex.id);
+            return true;
+          }
+          return false;
+        });
+        return {
+          title: tier.label,
+          icon: <Award size={18} />,
+          items
+        };
+      }).filter(group => group.items.length > 0);
+
+      // Catch-all for custom "Others (Please specify)" or renamed/unmatched tiers
+      const unmatched = filteredExhibitors.filter(ex => !assignedIds.has(ex.id));
+      if (unmatched.length > 0) {
+        const customMap = unmatched.reduce((acc, ex) => {
+          const title = (ex.sponsorType === 'Others (Please specify)' && ex.otherSponsorType?.trim())
+            ? ex.otherSponsorType.trim()
+            : (ex.sponsorType || 'Others');
+          if (!acc[title]) acc[title] = [];
+          acc[title].push(ex);
+          return acc;
+        }, {});
+        Object.keys(customMap).forEach(title => {
+          groups.push({ title, icon: <Award size={18} />, items: customMap[title] });
+        });
+      }
+
+      return groups;
     } else {
       const countryMap = filteredExhibitors.reduce((acc, ex) => {
         const name = getNormalizedCountry(ex.country);
@@ -96,7 +79,7 @@ export default function ExhibitorsListModal({ isOpen, onClose, exhibitors, event
       return Object.keys(countryMap).sort().map(country => ({
         title: country,
         icon: <Globe size={18} />,
-        flag: getFlagUrl(country),
+        flag: getCountryFlagUrl(country),
         items: countryMap[country]
       }));
     }

@@ -21,7 +21,8 @@ import {
   subscribeToComments, deleteComment, getExhibitorsByEvent, getFloorPlan,
   updateEventStats, updateEventGallery, updateEventSpeakers 
 } from '../firebase/firestore';
-import { normalizeColor } from '../utils/color';
+import { normalizeColor, findMatchingTier } from '../utils/color';
+import { getNormalizedCountry } from '../utils/countries';
 
 const DEFAULT_TIERS = [
   { id: 'main', label: 'Main Sponsor', color: '#1d7dcc' },
@@ -279,13 +280,9 @@ export default function EventDetail() {
   const exhibitingPartners = useMemo(() => exhibitors.filter(e => e.isExhibitor !== false), [exhibitors]);
   
   const uniqueCountries = useMemo(() => {
-    const normalizedCountries = exhibitingPartners.map(e => {
-      const c = e.country || '';
-      if (c.toLowerCase().includes('emirates') || c.toLowerCase().includes('uae')) return 'UAE';
-      if (c.toLowerCase().includes('usa') || c.toLowerCase().includes('states')) return 'USA';
-      if (c.toLowerCase().includes('uk') || c.toLowerCase().includes('kingdom')) return 'UK';
-      return c;
-    }).filter(Boolean);
+    const normalizedCountries = exhibitingPartners
+      .map(e => (e.country ? getNormalizedCountry(e.country) : ''))
+      .filter(Boolean);
     return [...new Set(normalizedCountries)].length;
   }, [exhibitingPartners]);
 
@@ -417,11 +414,44 @@ export default function EventDetail() {
     ? exhibitors.filter(ex => ex.name?.toLowerCase().includes(searchQuery.toLowerCase()))
     : exhibitors;
 
-  const groupedExhibitors = (event?.sponsorTiers || DEFAULT_TIERS).reduce((acc, tier) => {
-    const list = filteredExhibitors.filter(ex => ex.sponsorType === tier.label);
-    if (list.length > 0) acc.push({ type: tier.label, list, tierId: tier.id, color: tier.color });
-    return acc;
-  }, []);
+  const groupedExhibitors = useMemo(() => {
+    const activeTiers = (event?.sponsorTiers && event.sponsorTiers.length > 0)
+      ? event.sponsorTiers
+      : DEFAULT_TIERS;
+    const assignedIds = new Set();
+
+    const groups = activeTiers.reduce((acc, tier) => {
+      const list = filteredExhibitors.filter(ex => {
+        if (assignedIds.has(ex.id)) return false;
+        const matched = findMatchingTier([tier], ex.sponsorType);
+        if (matched) {
+          assignedIds.add(ex.id);
+          return true;
+        }
+        return false;
+      });
+      if (list.length > 0) acc.push({ type: tier.label, list, tierId: tier.id, color: normalizeColor(tier.color, '#f0f0f0') });
+      return acc;
+    }, []);
+
+    // Catch-all for custom "Others (Please specify)" or exhibitors from renamed/removed tiers
+    const unmatched = filteredExhibitors.filter(ex => !assignedIds.has(ex.id));
+    if (unmatched.length > 0) {
+      const customGroups = unmatched.reduce((acc, ex) => {
+        const label = (ex.sponsorType === 'Others (Please specify)' && ex.otherSponsorType?.trim())
+          ? ex.otherSponsorType.trim()
+          : (ex.sponsorType || 'Others');
+        if (!acc[label]) acc[label] = [];
+        acc[label].push(ex);
+        return acc;
+      }, {});
+      Object.entries(customGroups).forEach(([label, list], idx) => {
+        groups.push({ type: label, list, tierId: `other-${idx}`, color: '#f0f0f0' });
+      });
+    }
+
+    return groups;
+  }, [event?.sponsorTiers, filteredExhibitors]);
 
   const getGroupTitle = (type, count) => {
     if (type.startsWith('Others')) return 'Others';
@@ -614,7 +644,7 @@ export default function EventDetail() {
         onClose={() => setShowExhibitorsModal(false)}
         exhibitors={exhibitors}
         eventColor={eventColor}
-        sponsorTiers={event?.sponsorTiers}
+        sponsorTiers={event?.sponsorTiers || DEFAULT_TIERS}
       />
 
       {/* ═══ STICKY TABS ═══ */}
@@ -1168,7 +1198,15 @@ export default function EventDetail() {
       {/* ═══ MODALS ═══ */}
       <RegisterModal isOpen={showRegisterModal} onClose={() => setShowRegisterModal(false)} event={event} />
       <EnquiryModal isOpen={showEnquiryModal} onClose={() => setShowEnquiryModal(false)} event={event} />
-      <ExhibitorAdminModal isOpen={showExhibitorAdminModal} onClose={() => setShowExhibitorAdminModal(false)} eventId={event?.id} exhibitor={selectedExhibitor} onSaved={fetchExhibitors} sponsorTiers={event?.sponsorTiers} />
+      <ExhibitorAdminModal
+        isOpen={showExhibitorAdminModal}
+        onClose={() => setShowExhibitorAdminModal(false)}
+        eventId={event?.id}
+        exhibitor={selectedExhibitor}
+        exhibitors={exhibitors}
+        onSaved={() => { fetchExhibitors(); checkFloorPlan(); }}
+        sponsorTiers={event?.sponsorTiers || DEFAULT_TIERS}
+      />
       <ExhibitorDetailModal isOpen={showExhibitorDetailModal} onClose={() => setShowExhibitorDetailModal(false)} exhibitor={selectedExhibitor} eventColor={eventColor} />
       <TierSettingsModal isOpen={showTierSettingsModal} onClose={() => setShowTierSettingsModal(false)} event={event} onSaved={loadEventData} />
       <FloorPlanBuilder isOpen={showFloorPlanBuilder} onClose={() => setShowFloorPlanBuilder(false)} eventId={event?.id} exhibitors={exhibitors} sponsorTiers={event?.sponsorTiers || DEFAULT_TIERS} onSaved={checkFloorPlan} />

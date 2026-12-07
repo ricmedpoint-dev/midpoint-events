@@ -410,7 +410,7 @@ export async function deleteComment(commentId, bannerId) {
 
 // ── Floor Plans ──
 
-function isBoothVacantForSync(booth) {
+export function isBoothVacantForSync(booth) {
   if (!booth) return true;
   if (String(booth.exhibitorId || '').trim() || String(booth.logo || '').trim()) return false;
   const lower = String(booth.name || '').trim().toLowerCase();
@@ -578,6 +578,129 @@ export async function getFloorPlan(eventId) {
   const snap = await getDoc(docRef);
   if (!snap.exists()) return null;
   return snap.data();
+}
+
+/**
+ * Atomically assigns (or moves/unassigns) an exhibitor to a booth in floorplans/{eventId}.
+ * - Uses a Firestore transaction so concurrent live bookings from app.midpoint.ae are never overwritten.
+ * - Rejects assignment if the selected booth was booked by someone else in the meantime.
+ * - Cleans up stale boothLocks for cleared booths and soft_held locks on the newly assigned booth.
+ */
+export async function assignExhibitorToFloorPlanBooth(eventId, targetBoothId, exhibitorData = {}) {
+  if (!eventId) return { updated: false };
+  const docRef = doc(db, 'floorplans', eventId);
+  const nowIso = new Date().toISOString();
+  let clearedBoothIds = [];
+  let updated = false;
+
+  const targetId = targetBoothId || null;
+  const exhibitorId = exhibitorData.id || null;
+  const prevNameLower = String(exhibitorData.prevName || exhibitorData.name || '').trim().toLowerCase();
+
+  const belongsToExhibitor = (b) => {
+    if (!b) return false;
+    if (exhibitorId && b.exhibitorId && b.exhibitorId === exhibitorId) return true;
+    if (!b.exhibitorId && prevNameLower && String(b.name || '').trim().toLowerCase() === prevNameLower) return true;
+    return false;
+  };
+
+  await runTransaction(db, async (tx) => {
+    const existingSnap = await tx.get(docRef);
+    if (!existingSnap.exists()) return;
+
+    const latestBooths = Array.isArray(existingSnap.data().booths) ? existingSnap.data().booths : [];
+    const localCleared = [];
+
+    if (targetId) {
+      const targetBooth = latestBooths.find((b) => b.id === targetId);
+      if (!targetBooth) {
+        throw new Error('Selected booth no longer exists on the floor plan.');
+      }
+      if (!isBoothVacantForSync(targetBooth) && !belongsToExhibitor(targetBooth)) {
+        throw new Error(
+          `Booth ${targetBooth.boothNumber || ''} is no longer available (already assigned to ${targetBooth.name || 'another exhibitor'}).`
+        );
+      }
+    }
+
+    let changed = false;
+    const nextBooths = latestBooths.map((b) => {
+      if (targetId && b.id === targetId) {
+        changed = true;
+        return {
+          ...b,
+          name: exhibitorData.name || b.name || 'Available',
+          exhibitorId,
+          logo: exhibitorData.logo || null,
+          sponsorType: exhibitorData.sponsorType || '',
+        };
+      }
+      if (belongsToExhibitor(b)) {
+        changed = true;
+        localCleared.push(b.id);
+        return {
+          ...b,
+          name: 'Available',
+          exhibitorId: null,
+          logo: null,
+          sponsorType: '',
+        };
+      }
+      return b;
+    });
+
+    if (changed) {
+      updated = true;
+      clearedBoothIds = localCleared;
+      tx.set(docRef, { booths: nextBooths, updatedAt: nowIso }, { merge: true });
+    }
+  });
+
+  if (!updated) return { updated: false };
+
+  // Sync boothLocks subcollection
+  try {
+    const lockTasks = [];
+    for (const clearedId of clearedBoothIds) {
+      const lockRef = doc(db, 'floorplans', eventId, 'boothLocks', clearedId);
+      const lockSnap = await getDoc(lockRef);
+      if (lockSnap.exists()) {
+        const status = lockSnap.data()?.status;
+        if (status === 'booked' || status === 'reserved') {
+          lockTasks.push(deleteDoc(lockRef));
+        }
+      }
+    }
+
+    if (targetId) {
+      const targetLockRef = doc(db, 'floorplans', eventId, 'boothLocks', targetId);
+      const targetLockSnap = await getDoc(targetLockRef);
+      if (targetLockSnap.exists()) {
+        const lockData = targetLockSnap.data();
+        const prevLockName = String(lockData?.exhibitorName || '').trim().toLowerCase();
+        const nextName = String(exhibitorData.name || '').trim().toLowerCase();
+        if (lockData?.status === 'soft_held' || (prevLockName && nextName && prevLockName !== nextName)) {
+          lockTasks.push(deleteDoc(targetLockRef));
+        }
+      }
+    }
+
+    if (lockTasks.length > 0) {
+      await Promise.all(lockTasks);
+    }
+  } catch (err) {
+    console.warn('Booth assignment boothLocks sync skipped:', err);
+  }
+
+  return { updated: true };
+}
+
+/**
+ * Removes any floor plan booth assignment belonging to a deleted exhibitor.
+ */
+export async function unassignExhibitorFromFloorPlan(eventId, exhibitorId, exhibitorName = '') {
+  if (!eventId || (!exhibitorId && !exhibitorName)) return { updated: false };
+  return assignExhibitorToFloorPlanBooth(eventId, null, { id: exhibitorId, prevName: exhibitorName });
 }
 
 /**

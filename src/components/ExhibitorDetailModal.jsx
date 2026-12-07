@@ -1,10 +1,24 @@
 import { X, Globe, MapPin, ExternalLink, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 
+const getSafeWebsiteInfo = (rawUrl) => {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+  const href = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(href);
+    return { href: parsed.href, hostname: parsed.hostname };
+  } catch {
+    return { href, hostname: trimmed };
+  }
+};
+
 export default function ExhibitorDetailModal({ isOpen, onClose, exhibitor, eventColor }) {
   const [videoLoading, setVideoLoading] = useState(true);
 
   if (!isOpen || !exhibitor) return null;
+
+  const websiteInfo = getSafeWebsiteInfo(exhibitor.website);
 
   return (
     <div className="exhibitor-modal-overlay" onClick={onClose}>
@@ -19,9 +33,9 @@ export default function ExhibitorDetailModal({ isOpen, onClose, exhibitor, event
               <div className="exhibitor-hero-image" style={{ background: 'linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%)' }} />
             )}
 
-            {exhibitor.website && (
+            {websiteInfo && (
               <a
-                href={exhibitor.website}
+                href={websiteInfo.href}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn-banner-visit"
@@ -45,10 +59,10 @@ export default function ExhibitorDetailModal({ isOpen, onClose, exhibitor, event
                       <span>{exhibitor.country}</span>
                     </div>
                   )}
-                  {exhibitor.website && (
+                  {websiteInfo && (
                     <div className="meta-tag">
                       <Globe size={14} />
-                      <span>{new URL(exhibitor.website).hostname}</span>
+                      <span>{websiteInfo.hostname}</span>
                     </div>
                   )}
                 </div>

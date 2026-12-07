@@ -1,59 +1,6 @@
 import React from 'react';
 import { X, Globe, Users } from 'lucide-react';
-
-const COUNTRY_CODES = {
-  'United Arab Emirates': 'ae',
-  'UAE': 'ae',
-  'Saudi Arabia': 'sa',
-  'KSA': 'sa',
-  'Qatar': 'qa',
-  'Oman': 'om',
-  'Kuwait': 'kw',
-  'Bahrain': 'bh',
-  'UK': 'gb',
-  'USA': 'us',
-  'Canada': 'ca',
-  'Australia': 'au',
-  'Jordan': 'jo',
-  'Lebanon': 'lb',
-  'Egypt': 'eg',
-  'Malaysia': 'my',
-  'Turkey': 'tr',
-  'India': 'in',
-  'Pakistan': 'pk',
-  'France': 'fr',
-  'Germany': 'de',
-  'Spain': 'es',
-  'Italy': 'it',
-  'China': 'cn',
-  'Japan': 'jp',
-  'Switzerland': 'ch',
-  'Ireland': 'ie',
-  'New Zealand': 'nz',
-  'Singapore': 'sg',
-};
-
-const getNormalizedCountry = (countryName) => {
-  if (!countryName) return 'Other';
-  const match = Object.keys(COUNTRY_CODES).find(k => 
-    countryName.toLowerCase().includes(k.toLowerCase())
-  );
-  // Special case for United Arab Emirates / UAE
-  if (countryName.toLowerCase().includes('emirates') || countryName.toLowerCase().includes('uae')) {
-    return 'UAE';
-  }
-  if (countryName.toLowerCase() === 'ksa' || countryName.toLowerCase().includes('saudi')) {
-    return 'Saudi Arabia';
-  }
-  return match || countryName;
-};
-
-const getFlagUrl = (countryName) => {
-  const normalized = getNormalizedCountry(countryName);
-  const code = COUNTRY_CODES[normalized] || COUNTRY_CODES[Object.keys(COUNTRY_CODES).find(k => normalized?.includes(k))];
-  if (!code) return null;
-  return `https://flagcdn.com/w40/${code.toLowerCase()}.png`;
-};
+import { getNormalizedCountry, getCountryFlagUrl } from '../utils/countries';
 
 export default function CountriesModal({ isOpen, onClose, exhibitors, eventColor }) {
   if (!isOpen) return null;
@@ -65,7 +12,7 @@ export default function CountriesModal({ isOpen, onClose, exhibitors, eventColor
   const countryData = exhibitingPartners.reduce((acc, ex) => {
     const name = getNormalizedCountry(ex.country);
     if (!acc[name]) {
-      acc[name] = { name, count: 0, flag: getFlagUrl(name) };
+      acc[name] = { name, count: 0, flag: getCountryFlagUrl(name) };
     }
     acc[name].count++;
     return acc;
